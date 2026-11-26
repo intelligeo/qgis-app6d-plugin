@@ -21,10 +21,6 @@ A QGIS 3 plugin providing a full military symbol library following the **NATO AP
 - **Temporal filtering** — integrates with the QGIS Temporal Controller to show/hide symbols by their temporal extent
 - **Layer Manager** — manage named symbol layers, export to JSON
 
-## Screenshots
-
-![QGIS APP-6(D) Plugin](screenshots/screenshot01.png)
-
 ## Installation
 
 ### From ZIP (recommended)
