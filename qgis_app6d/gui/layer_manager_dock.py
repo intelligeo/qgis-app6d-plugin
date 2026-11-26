@@ -33,10 +33,10 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
-from . import DARK_THEME_SS
 from ..core.models import MilSymbProject, SymbolLayer
 from ..core.utils import milsymb_data_dir
 from ..logger import get_logger
+from . import _panel_header
 
 LOG = get_logger("qgis_milsymb.gui.layer_manager_dock")
 
@@ -98,11 +98,13 @@ class LayerManagerDockWidget(QDockWidget):
     # ------------------------------------------------------------------
 
     def _build_ui(self) -> None:
+        from qgis.core import QgsApplication
+
         container = QWidget()
-        container.setStyleSheet(DARK_THEME_SS)
         root = QVBoxLayout(container)
-        root.setContentsMargins(4, 4, 4, 4)
+        root.setContentsMargins(8, 8, 8, 8)
         root.setSpacing(6)
+        root.addWidget(_panel_header("Layer Manager"))
 
         # ---- Layer selector group ----
         grp = QGroupBox("Symbol Layers")
@@ -132,6 +134,17 @@ class LayerManagerDockWidget(QDockWidget):
         self._del_btn.setToolTip("Delete layer")
         self._del_btn.clicked.connect(self._on_delete)
         sel_row.addWidget(self._del_btn)
+
+        for button, icon_path in (
+            (self._add_btn, "/mActionAdd.svg"),
+            (self._rename_btn, "/mActionToggleEditing.svg"),
+            (self._del_btn, "/mActionDeleteSelected.svg"),
+        ):
+            icon = QgsApplication.getThemeIcon(icon_path)
+            if not icon.isNull():
+                button.setAccessibleName(button.toolTip())
+                button.setIcon(icon)
+                button.setText("")
 
         grp_layout.addLayout(sel_row)
 

@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+from importlib import import_module
 from typing import Optional
 
 from ..logger import get_logger
@@ -65,10 +66,13 @@ class MilSymbolEngine:
     def _init(self) -> None:
         """Load milsymbol.js into QJSEngine."""
         try:
-            from PyQt5.QtQml import QJSEngine
+            from qgis.PyQt.QtQml import QJSEngine
         except ImportError:
             try:
-                from qgis.PyQt.QtQml import QJSEngine
+                from qgis.PyQt.QtCore import QObject
+
+                binding = QObject.__module__.split(".", 1)[0]
+                QJSEngine = import_module(f"{binding}.QtQml").QJSEngine
             except ImportError:
                 LOG.error(
                     "QJSEngine not available – "

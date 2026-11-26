@@ -28,6 +28,17 @@ For linting / testing install the dev tools:
 pip install ruff pytest
 ```
 
+If local regression tests are available, run them with the Python interpreter provided by QGIS:
+
+```bash
+python -m unittest discover -s tests -p test_qt_compat.py
+```
+
+For headless environments, set `QT_QPA_PLATFORM=offscreen` before running the
+tests. Use a QGIS-configured shell so that its Python bindings and Qt libraries
+are available. The local `tests/` directory is not included in the repository.
+Run available tests on each QGIS version being supported.
+
 ### Coding style
 
 - Follow [PEP 8](https://peps.python.org/pep-0008/); line length ≤ 120 characters.

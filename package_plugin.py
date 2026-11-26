@@ -14,43 +14,6 @@ Uso
 
 Lo ZIP contiene la cartella radice ``qgis_app6d/`` con tutti i file
 necessari. La cartella ``resources/`` non viene inclusa.
-
-    qgis_app6d/
-    ├── __init__.py
-    ├── metadata.txt
-    ├── plugin.py
-    ├── logger.py
-    ├── core/
-    │   ├── __init__.py
-    │   ├── models.py
-    │   ├── sidc.py
-    │   └── utils.py
-    ├── gui/
-    │   ├── __init__.py
-    │   ├── canvas_drop_filter.py
-    │   ├── catalog_dock.py
-    │   ├── layer_manager_dock.py
-    │   ├── map_tool.py
-    │   ├── mil_renderer.py
-    │   ├── orbat_dialogs.py
-    │   ├── orbat_dock.py
-    │   ├── project_io.py
-    │   ├── settings_dock.py
-    │   ├── symbol_editor_dock.py
-    │   ├── symbol_layer.py
-    │   ├── symbol_move_tool.py
-    │   └── temporal.py
-    ├── server/
-    │   ├── __init__.py
-    │   └── symbol_server.py
-    └── symbology/
-        ├── __init__.py
-        ├── catalog_data.py
-        ├── frames.py
-        ├── icons.py
-        ├── milsymbol_engine.py
-        ├── modifiers.py
-        └── renderer.py
 """
 
 from __future__ import annotations

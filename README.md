@@ -1,19 +1,20 @@
-# APP-6(D) Military Sombols for QGIS
+# APP-6(D) Military Symbols for QGIS
 
 [![QGIS](https://img.shields.io/badge/QGIS-3.16%2B-green.svg)](https://qgis.org)
 [![License: GPL v2](https://img.shields.io/badge/License-GPL%20v2-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.1.7-orange.svg)](qgis_app6d/metadata.txt)
+[![Version](https://img.shields.io/badge/version-0.2.0-orange.svg)](qgis_app6d/metadata.txt)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-yellow.svg?logo=buy-me-a-coffee)](https://www.buymeacoffee.com/intelligeo)
 
 A QGIS 3 plugin providing a full military symbol library following the **NATO APP-6(D)** standard, an ORBAT manager, and temporal layer filtering via the QGIS Temporal Controller.
 
-> **Compatibility:** QGIS 3.16 LTR and later.
+> **Compatibility:** QGIS 3.16 through 3.x; version 0.2.0 has been tested with QGIS 3.44.11. QGIS 4 and Qt6 support is in progress.
 
 ---
 
 ## Features
 
-- **APP-6(D) Symbol Catalog** — browse and search all NATO symbols by name, SIDC or symbol set; drag and drop onto the map canvas
+- **APP-6(D) Symbol Catalog** — browse and search NATO symbols by name, SIDC or symbol set; choose an identity and drag symbols onto the map canvas
+- **Symbol Editor** — edit symbology, modifiers and temporal validity with automatic updates and per-editor Undo/Redo
 - **20-character SIDC** — full APP-6(D) encoding
 - **Built-in SVG/PNG rendering server** — local HTTP server renders symbols on the fly via [milsymbol.js](https://github.com/spatialillusions/milsymbol)
 - **ORBAT Manager** — hierarchical Order of Battle editor with import/export to `.orbat.json`
@@ -40,7 +41,7 @@ cd qgis-app6d-plugin
 python package_plugin.py
 ```
 
-Then install the generated `qgis_app6d-0.1.7.zip` via the Plugin Manager.
+Then install the generated `qgis_app6d-0.2.0.zip` via the Plugin Manager.
 
 Alternatively, symlink / copy the `qgis_app6d/` folder directly into your QGIS plugin directory:
 
@@ -53,6 +54,11 @@ Alternatively, symlink / copy the `qgis_app6d/` folder directly into your QGIS p
 ## Usage
 
 After enabling the plugin a new **APP-6(D) Toolbar** appears and a **Plugins → APP-6(D)** menu is added.
+
+When disabling the plugin, unsaved APP-6D symbols and ORBAT data can be saved to
+an APP-6D JSON file or discarded. Edits made directly to an APP-6D vector layer
+can be saved separately to a GeoPackage. The plugin's panels, tools and temporary
+layers are removed; unrelated QGIS layers are left untouched.
 
 | Button | Action |
 |---|---|
@@ -67,6 +73,8 @@ After enabling the plugin a new **APP-6(D) Toolbar** appears and a **Plugins →
 - **Drag** a symbol from the catalog onto the map canvas
 - **Double-click** an existing symbol on the canvas to open it in the editor
 - **Right-click** a symbol on the canvas for a context menu (edit / move / delete)
+- Change **Identity** in the catalog to update the tree icons and the selected preview
+- Changes in the Symbol Editor are applied automatically; use its Undo and Redo controls to navigate the current editing history
 
 ### Temporal filtering
 
@@ -83,7 +91,7 @@ Set temporal attributes (start/end DTG) in the Symbol Editor, then enable the **
 ### Building the ZIP
 
 ```bash
-python package_plugin.py                   # → qgis_app6d-0.1.0.zip
+python package_plugin.py                   # → qgis_app6d-0.2.0.zip
 python package_plugin.py --bump 0.2.0      # bump version + build
 python package_plugin.py --dry-run         # list files without creating ZIP
 ```

@@ -19,6 +19,7 @@ the native project file, while still providing automatic persistence.
 from __future__ import annotations
 
 import os
+import tempfile
 
 from qgis.PyQt.QtCore import QObject, pyqtSignal
 from qgis.core import QgsProject
@@ -28,7 +29,7 @@ from ..logger import get_logger
 
 LOG = get_logger("qgis_milsymb.gui.project_io")
 
-_PROJECT_KEY = "qgis_milsymb/data_path"
+_PROJECT_KEY = "qgis_milsymb"
 
 
 class ProjectIO(QObject):
@@ -50,6 +51,7 @@ class ProjectIO(QObject):
     def __init__(self, project_data: MilSymbProject, parent: QObject | None = None):
         super().__init__(parent)
         self._project_data = project_data
+        self._saved_snapshot = project_data.to_json()
         self._connected = False
 
     # ------------------------------------------------------------------
@@ -58,6 +60,10 @@ class ProjectIO(QObject):
 
     def set_project_data(self, proj: MilSymbProject) -> None:
         self._project_data = proj
+
+    def has_unsaved_changes(self) -> bool:
+        """Return whether the APP-6D data differs from the last saved state."""
+        return self._project_data.to_json() != self._saved_snapshot
 
     # ------------------------------------------------------------------
     # Connect / disconnect signals
@@ -100,29 +106,48 @@ class ProjectIO(QObject):
             return
         self._save_to(path)
 
-    def _save_to(self, path: str) -> None:
+    def _save_to(self, path: str) -> bool:
+        temporary_path = None
         try:
             data_json = self._project_data.to_json()
-            with open(path, "w", encoding="utf-8") as fh:
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=os.path.dirname(os.path.abspath(path)),
+                prefix=".app6d-", suffix=".tmp", delete=False,
+            ) as fh:
+                temporary_path = fh.name
                 fh.write(data_json)
+            os.replace(temporary_path, path)
+            temporary_path = None
 
             # Store the path in the project so it can be recovered
             QgsProject.instance().writeEntry(_PROJECT_KEY, "path", path)
+            self._saved_snapshot = data_json
             self.project_saved.emit(path)
             LOG.info("MilSymb data saved to %s (%d symbols, %d orbats)",
                      path,
                      len(self._project_data.symbols),
                      len(self._project_data.orbats))
+            return True
         except Exception as exc:
             LOG.error("Failed to save MilSymb data: %s", exc)
+            return False
+        finally:
+            if temporary_path is not None:
+                try:
+                    os.unlink(temporary_path)
+                except OSError:
+                    pass
+
+    def save_to_file(self, path: str) -> bool:
+        """Save all APP-6D data to a JSON file."""
+        return self._save_to(path)
 
     def save_now(self) -> str | None:
         """Explicitly save to the sidecar path (or return None if unavailable)."""
         path = self._sidecar_path()
         if path is None:
             return None
-        self._save_to(path)
-        return path
+        return path if self._save_to(path) else None
 
     # ------------------------------------------------------------------
     # Load
@@ -130,12 +155,8 @@ class ProjectIO(QObject):
 
     def _on_read_project(self, _dom_doc) -> None:
         """Called when the user opens a QGIS project."""
-        path = self._sidecar_path()
-        if path is None:
-            # Try the stored entry
-            stored, _ = QgsProject.instance().readEntry(_PROJECT_KEY, "path", "")
-            if stored and os.path.isfile(stored):
-                path = stored
+        stored, _ = QgsProject.instance().readEntry(_PROJECT_KEY, "path", "")
+        path = stored if stored and os.path.isfile(stored) else self._sidecar_path()
         if path is None or not os.path.isfile(path):
             LOG.debug("No MilSymb sidecar found – starting fresh")
             return
@@ -149,6 +170,7 @@ class ProjectIO(QObject):
             # Merge into the existing reference
             self._project_data.layers = loaded.layers
             self._project_data.orbats = loaded.orbats
+            self._saved_snapshot = self._project_data.to_json()
 
             self.project_loaded.emit(self._project_data)
             LOG.info("MilSymb data loaded from %s (%d symbols, %d orbats)",
@@ -174,6 +196,7 @@ class ProjectIO(QObject):
         from ..core.models import SymbolLayer
         self._project_data.layers = [SymbolLayer()]
         self._project_data.orbats.clear()
+        self._saved_snapshot = self._project_data.to_json()
         self.project_loaded.emit(self._project_data)
         LOG.info("Project cleared – MilSymb data reset")
 

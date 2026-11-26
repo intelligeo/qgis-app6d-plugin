@@ -31,10 +31,11 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
-from . import DARK_THEME_SS
 from ..core.models import MilSymbProject
 from ..core.sidc import Echelon, StandardIdentity, Status
 from ..logger import get_logger
+from ..qt_compat import qt_exec
+from . import _panel_header
 
 LOG = get_logger("qgis_milsymb.gui.settings_dock")
 
@@ -92,10 +93,10 @@ class SettingsDockWidget(QDockWidget):
 
     def _build_ui(self) -> None:
         container = QWidget()
-        container.setStyleSheet(DARK_THEME_SS)
         layout = QVBoxLayout(container)
-        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(8)
+        layout.addWidget(_panel_header("Settings"))
 
         # ---- Symbol Server group ----
         srv_group = QGroupBox("Symbol Server")
@@ -168,14 +169,10 @@ class SettingsDockWidget(QDockWidget):
 
     def _update_server_status(self) -> None:
         if self._symbol_server is not None:
-            self._server_status_lbl.setText(
-                '<span style="color:green;">Running</span>'
-            )
+            self._server_status_lbl.setText("Running")
             self._server_port_lbl.setText(str(self._symbol_server.port))
         else:
-            self._server_status_lbl.setText(
-                '<span style="color:red;">Stopped</span>'
-            )
+            self._server_status_lbl.setText("Stopped")
             self._server_port_lbl.setText("–")
 
     def _on_restart_server(self) -> None:
@@ -247,7 +244,7 @@ class SettingsDockWidget(QDockWidget):
             Qt.TextBrowserInteraction
         )
         box.setStandardButtons(QMessageBox.Ok)
-        box.exec_()
+        qt_exec(box)
 
     # ------------------------------------------------------------------
     # Public accessors for defaults

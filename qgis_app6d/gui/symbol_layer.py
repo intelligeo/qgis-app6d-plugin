@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+from functools import partial
 from typing import Optional
 
 from qgis.PyQt.QtCore import QDateTime, QObject, Qt, pyqtSignal
@@ -281,10 +282,37 @@ class SymbolLayerManager(QObject):
         self._fid_map: dict = {}
         # sym_id -> (QgsVectorLayer, feature_id, QgsFeature snapshot)
         self._hidden_map: dict = {}
+        self._native_edited_layer_ids: set = set()
         self._sym_size: int = _SYMBOL_SIZE_PX
         self._sym_size_mm: float = _SYMBOL_SIZE_MM
         self._show_text_modifiers: bool = False
         self._active_layer_id: str = project_data.default_layer().id
+        QgsProject.instance().layerWillBeRemoved[str].connect(self._on_qgis_layer_removed)
+
+    def disconnect_signals(self) -> None:
+        """Stop tracking layer removal when the plugin is unloaded."""
+        try:
+            QgsProject.instance().layerWillBeRemoved[str].disconnect(self._on_qgis_layer_removed)
+        except (TypeError, RuntimeError):
+            pass
+
+    def _on_qgis_layer_removed(self, qgis_layer_id: str) -> None:
+        for layer_id, layer in list(self._vl_map.items()):
+            if layer.id() == qgis_layer_id:
+                self._forget_layer(layer_id)
+                break
+
+    def _forget_layer(self, layer_id: str) -> None:
+        layer = self._vl_map.pop(layer_id, None)
+        if layer is None:
+            return
+        self._native_edited_layer_ids.discard(layer.id())
+        for sym_id, (feature_layer, _) in list(self._fid_map.items()):
+            if feature_layer is layer:
+                del self._fid_map[sym_id]
+        for sym_id, (feature_layer, _, _) in list(self._hidden_map.items()):
+            if feature_layer is layer:
+                del self._hidden_map[sym_id]
 
     def set_show_text_modifiers(self, enabled: bool) -> None:
         if self._show_text_modifiers != enabled:
@@ -341,6 +369,25 @@ class SymbolLayerManager(QObject):
         for sl in self._project.layers:
             self.vector_layer(sl.id)
 
+    def remove_qgis_layers(self) -> None:
+        """Remove the managed QGIS layers without changing the project data."""
+        layer_ids = [layer.id() for layer in self._vl_map.values() if layer is not None]
+        if layer_ids:
+            QgsProject.instance().removeMapLayers(layer_ids)
+
+    def modified_qgis_layers(self) -> list:
+        """Return managed layers with edits made directly through QGIS."""
+        return [
+            layer for layer in self._vl_map.values()
+            if layer is not None and (
+                layer.id() in self._native_edited_layer_ids
+                or (layer.isEditable() and layer.isModified())
+            )
+        ]
+
+    def _mark_qgis_layer_edited(self, qgis_layer_id: str, *args) -> None:
+        self._native_edited_layer_ids.add(qgis_layer_id)
+
     def _create_vl(self, sym_layer: SymbolLayer) -> Optional[QgsVectorLayer]:
         name = _LAYER_PREFIX + sym_layer.name
         vl = _make_vl(name)
@@ -354,6 +401,11 @@ class SymbolLayerManager(QObject):
         root = QgsProject.instance().layerTreeRoot()
         root.insertLayer(0, vl)
         self._vl_map[sym_layer.id] = vl
+        mark_edited = partial(self._mark_qgis_layer_edited, vl.id())
+        vl.featureAdded.connect(mark_edited)
+        vl.featureDeleted.connect(mark_edited)
+        vl.geometryChanged.connect(mark_edited)
+        vl.attributeValueChanged.connect(mark_edited)
         for sym in sym_layer.symbols:
             self._add_feature(vl, sym)
         LOG.info("Created VectorLayer '%s' with %d features", name, len(sym_layer.symbols))
@@ -388,16 +440,13 @@ class SymbolLayerManager(QObject):
         if len(self._project.layers) <= 1:
             LOG.warning("Cannot remove the last symbol layer")
             return False
-        target_vl = self._vl_map.get(layer_id)
-        to_remove = [sid for sid, (vl, _fid) in self._fid_map.items() if vl is target_vl]
-        for sid in to_remove:
-            del self._fid_map[sid]
-        vl = self._vl_map.pop(layer_id, None)
+        vl = self._vl_map.get(layer_id)
         if vl is not None:
             try:
                 QgsProject.instance().removeMapLayer(vl.id())
             except Exception:
                 pass
+        self._forget_layer(layer_id)
         removed = self._project.remove_layer(layer_id)
         if removed:
             if self._active_layer_id == layer_id:
@@ -429,8 +478,8 @@ class SymbolLayerManager(QObject):
         if sl is None:
             sl = self._project.default_layer()
             lid = sl.id
-        sl.symbols.append(sym)
         vl = self.vector_layer(lid)
+        sl.symbols.append(sym)
         if vl is not None:
             self._add_feature(vl, sym)
         self.symbol_added.emit(sym.id)
@@ -473,17 +522,20 @@ class SymbolLayerManager(QObject):
 
         if target_vl is not None and target_fid is not None:
             svg_path = _get_svg_path(sym, self._sym_size, self._show_text_modifiers) or ""
-            geom = QgsGeometry.fromPointXY(QgsPointXY(sym.longitude, sym.latitude))
-            prov = target_vl.dataProvider()
-            prov.changeGeometryValues({target_fid: geom})
-            prov.changeAttributeValues({target_fid: {
-                _FLD_SVG_PATH: svg_path,
-                _FLD_DESIGNATION: sym.designation or "",
-                _FLD_COMMENT: sym.comment or "",
-                _FLD_START_DATE: _iso_to_qdt(sym.temporal.start),
-                _FLD_END_DATE: _iso_to_qdt(sym.temporal.end),
-            }})
-            target_vl.triggerRepaint()
+            if entry is None and hidden is not None:
+                self._hidden_map[sym.id] = (target_vl, target_fid, _feature_for_sym(sym, svg_path))
+            else:
+                geom = QgsGeometry.fromPointXY(QgsPointXY(sym.longitude, sym.latitude))
+                prov = target_vl.dataProvider()
+                prov.changeGeometryValues({target_fid: geom})
+                prov.changeAttributeValues({target_fid: {
+                    _FLD_SVG_PATH: svg_path,
+                    _FLD_DESIGNATION: sym.designation or "",
+                    _FLD_COMMENT: sym.comment or "",
+                    _FLD_START_DATE: _iso_to_qdt(sym.temporal.start),
+                    _FLD_END_DATE: _iso_to_qdt(sym.temporal.end),
+                }})
+                target_vl.triggerRepaint()
 
         self.symbol_updated.emit(sym.id)
 

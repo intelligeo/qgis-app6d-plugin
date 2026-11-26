@@ -22,7 +22,8 @@ Click the **Symbol Catalog** button (flag icon) in the toolbar, or go to **Plugi
 The dock opens on the right side. You can:
 
 - **Search** by name, SIDC or keyword (e.g. "infantry", "armor", "air defense")
-- **Filter** by Symbol Set using the drop-down at the top
+- **Choose an identity** to update the catalog icons and preview
+- **Choose an echelon** for the selected symbol
 - **Preview** each symbol in the list
 
 ---
@@ -46,21 +47,21 @@ From the editor you can change:
 
 | Field | Description |
 |---|---|
-| SIDC | 20-character APP-6(D) code — edit manually or use the picker |
+| Symbology | Choose the identity, symbol set, entity, echelon, status and modifiers that make up the 20-character SIDC |
 | Designation | Short unit label shown on the map (modifier T) |
 | Higher Formation | Superior unit name (modifier M) |
 | Comment | Free-text annotation |
 | Temporal extent | Start / End DTG for temporal filtering |
 
-Click **Apply** to update the symbol on the map.
+Changes update the symbol automatically. Use **Undo** and **Redo** to navigate the editor history.
 
 ---
 
 ## 5 — Move a symbol
 
-1. Click the **Move Symbol** tool in the toolbar (arrow icon).
-2. Click and drag any symbol to a new position.
-3. Click the **Select** tool (or press `Esc`) to exit move mode.
+1. Right-click a symbol on the map and choose **Move Symbol**.
+2. Click its new position on the map.
+3. Press `Esc` to cancel the move.
 
 ---
 
@@ -81,8 +82,8 @@ Click **Layer Manager** in the toolbar to open the layer management dock.
 Click **ORBAT Manager** in the toolbar.
 
 1. Click **New ORBAT** or import an existing `.orbat.json` file.
-2. Use the **Add Unit** button to create the top-level HQ unit.
-3. Select a unit and click **Add Child** to add subordinate units.
+2. Use **Add Unit** without a selection to create a top-level unit.
+3. Select a unit and use **Add Unit** to add a subordinate unit.
 4. Double-click a unit to edit its name, SIDC, and temporal extent.
 5. Click **Place on Map** to link a unit to a map symbol.
 6. Click **Export** to save the ORBAT as `.orbat.json`.
@@ -112,8 +113,6 @@ Click **Settings** in the toolbar to adjust:
 | Key | Action |
 |---|---|
 | `Esc` | Exit current map tool |
-| `Del` | Delete selected symbol (when catalog dock is focused) |
-| `F5` | Refresh all symbol layers |
 
 ---
 

@@ -13,10 +13,12 @@ Layout (top → bottom)
 2. **Symbology combos** (Identity, Symbol Set, Entity, Echelon, …)
 3. **Preview** – live SVG preview
 4. **Temporal** – optional start / end
-5. **Place on Map / Apply / Delete** buttons
+5. **Place on Map / Undo / Redo** controls
 """
 
 from __future__ import annotations
+
+from copy import deepcopy
 
 from qgis.PyQt.QtCore import Qt, QByteArray, pyqtSignal, QDateTime
 from qgis.PyQt.QtGui import QImage, QPainter, QPixmap
@@ -40,6 +42,7 @@ from qgis.PyQt.QtWidgets import (
 )
 
 from ..core.models import MilSymbol
+from . import _panel_header
 from ..core.sidc import (
     SIDC as SIDCClass,
     Echelon,
@@ -49,7 +52,6 @@ from ..core.sidc import (
     Status,
     SymbolSet,
 )
-from . import DARK_THEME_SS
 from ..symbology.catalog_data import (
     SYMBOL_SET_NAMES,
     CatalogEntry,
@@ -324,7 +326,7 @@ class SymbolEditorDockWidget(QDockWidget):
     Signals
     -------
     symbol_updated(str)
-        Emitted with the symbol id after the user applies changes.
+        Emitted with the symbol id after a change is applied.
     symbol_deleted(str)
         Emitted with the symbol id after the user deletes the symbol.
     symbol_placed(object)
@@ -334,7 +336,7 @@ class SymbolEditorDockWidget(QDockWidget):
     symbol_updated = pyqtSignal(str)
     symbol_deleted = pyqtSignal(str)
     symbol_placed = pyqtSignal(object)
-    # Emitted after the user applies changes to an ORBAT unit (not a map symbol)
+    # Emitted after an ORBAT unit is updated.
     orbat_unit_updated = pyqtSignal(object)  # OrbatUnit
 
     def __init__(self, iface, action=None, parent=None):
@@ -351,7 +353,12 @@ class SymbolEditorDockWidget(QDockWidget):
         self._scroll = QScrollArea()
         self._scroll.setWidgetResizable(True)
         self._scroll.setWidget(self._container)
-        self.setWidget(self._scroll)
+        panel = QWidget()
+        self._panel_layout = QVBoxLayout(panel)
+        self._panel_layout.setContentsMargins(0, 0, 0, 0)
+        self._panel_layout.setSpacing(0)
+        self._panel_layout.addWidget(self._scroll, 1)
+        self.setWidget(panel)
 
         # External bindings
         self._layer_manager = None
@@ -361,12 +368,17 @@ class SymbolEditorDockWidget(QDockWidget):
 
         # If editing an ORBAT unit (no map symbol yet), keep a reference here
         self._orbat_unit = None
+        self._loading_symbol = False
+        self._undo_states = []
+        self._redo_states = []
+        self._last_ui_state = None
 
         # Map tool reference for placement
         self._map_tool = None
 
         self._build_ui()
         self._set_editing_enabled(False)
+        self._reset_history()
         LOG.debug("SymbolEditorDockWidget created")
 
     def closeEvent(self, event):  # noqa: N802
@@ -386,8 +398,7 @@ class SymbolEditorDockWidget(QDockWidget):
         self.setWindowTitle("Symbol Editor")
         self._set_editing_enabled(True)
         self._place_btn.setVisible(True)
-        self._apply_btn.setVisible(False)
-        self._delete_btn.setVisible(False)
+        self._reset_history()
 
     def set_layer_manager(self, mgr) -> None:
         self._layer_manager = mgr
@@ -400,8 +411,8 @@ class SymbolEditorDockWidget(QDockWidget):
         """Open the editor to edit an :class:`OrbatUnit` that has no map symbol.
 
         Builds a temporary :class:`MilSymbol` from the unit's data so the
-        full APP-6(D) editor is reused.  On Apply the changes are written
-        back to *unit* and the :pyqtSignal:`orbat_unit_updated` signal is emitted.
+        full APP-6(D) editor is reused. Changes are written back to *unit*
+        and the :pyqtSignal:`orbat_unit_updated` signal is emitted.
         """
         from ..core.models import MilSymbol
 
@@ -416,20 +427,22 @@ class SymbolEditorDockWidget(QDockWidget):
         self.edit_symbol(tmp)
         # Re-set after edit_symbol (which resets _orbat_unit to None)
         self._orbat_unit = unit
-        # Hide place/delete buttons – we only allow Apply for ORBAT units
-        self._delete_btn.setVisible(False)
+        self._reset_history()
         self.setWindowTitle(f"Symbol Editor  –  {unit.name or 'Unit'}")
 
     def edit_symbol(self, sym: MilSymbol) -> None:
         """Populate all fields from *sym* and enable editing."""
         self._orbat_unit = None  # entering normal map-symbol edit mode
         self._symbol = sym
-        self._populate_from_symbol(sym)
+        self._loading_symbol = True
+        try:
+            self._populate_from_symbol(sym)
+        finally:
+            self._loading_symbol = False
         self._set_editing_enabled(True)
         # In editing mode the Place button is hidden (symbol already on map)
         self._place_btn.setVisible(False)
-        self._apply_btn.setVisible(True)
-        self._delete_btn.setVisible(True)
+        self._reset_history()
         LOG.debug("Editing symbol %s (SIDC=%s)", sym.id[:8], sym.sidc)
 
     def load_from_catalog(self, entry: CatalogEntry,
@@ -446,10 +459,11 @@ class SymbolEditorDockWidget(QDockWidget):
         echelon : Echelon or None
             If given, set the Echelon combo to this value.
 
-        In this mode the *Apply / Delete* buttons are hidden and the
-        *Place on Map* button is shown instead.
+        In this mode the *Place on Map* button is shown.
         """
         self._symbol = None  # not editing an existing symbol
+        self._orbat_unit = None
+        self._loading_symbol = True
 
         self._block_combos(True)
 
@@ -506,12 +520,12 @@ class SymbolEditorDockWidget(QDockWidget):
         self._coord_label.setText("")
 
         self._block_combos(False)
+        self._loading_symbol = False
 
-        # Switch UI mode: show Place, hide Apply/Delete
+        # Switch UI mode to placement
         self._set_editing_enabled(True)
         self._place_btn.setVisible(True)
-        self._apply_btn.setVisible(False)
-        self._delete_btn.setVisible(False)
+        self._reset_history()
 
         self._update_preview()
         LOG.info("Editor loaded from catalog: %s", entry.name)
@@ -537,8 +551,8 @@ class SymbolEditorDockWidget(QDockWidget):
         self._preview_label.setText("No symbol selected")
         self._set_editing_enabled(False)
         self._place_btn.setVisible(False)
-        self._apply_btn.setVisible(True)
-        self._delete_btn.setVisible(True)
+        self._orbat_unit = None
+        self._reset_history()
 
     def set_show_text_modifiers(self, show: bool) -> None:
         pass  # Disabilitato: la visibilità è gestita dal collapse interno.
@@ -559,12 +573,29 @@ class SymbolEditorDockWidget(QDockWidget):
     # ------------------------------------------------------------------
 
     def _build_ui(self) -> None:
+        from qgis.core import QgsApplication
+
+        header = _panel_header("Symbol Editor")
+        history_row = header.layout()
+        history_row.setContentsMargins(8, 6, 8, 6)
+        self._undo_btn = QToolButton()
+        self._undo_btn.setIcon(QgsApplication.getThemeIcon("/mActionUndo.svg"))
+        self._undo_btn.setToolTip("Undo last change")
+        self._undo_btn.clicked.connect(self._undo)
+        history_row.addWidget(self._undo_btn)
+
+        self._redo_btn = QToolButton()
+        self._redo_btn.setIcon(QgsApplication.getThemeIcon("/mActionRedo.svg"))
+        self._redo_btn.setToolTip("Redo last change")
+        self._redo_btn.clicked.connect(self._redo)
+        history_row.addWidget(self._redo_btn)
+        self._panel_layout.insertWidget(0, header)
+
         outer = self._container_layout
         outer.setContentsMargins(4, 4, 4, 4)
         outer.setSpacing(4)
 
         container = QWidget()
-        container.setStyleSheet(DARK_THEME_SS)
         container.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
         layout = QVBoxLayout(container)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -738,8 +769,9 @@ class SymbolEditorDockWidget(QDockWidget):
         self._preview_label = QLabel("No symbol selected")
         self._preview_label.setFixedSize(_PREVIEW_SIZE, _PREVIEW_SIZE)
         self._preview_label.setAlignment(Qt.AlignCenter)
+        self._preview_label.setWordWrap(True)
         self._preview_label.setStyleSheet(
-            "QLabel { background: white; border: 1px solid #ccc; }"
+            "QLabel { background: white; color: black; border: 1px solid #ccc; }"
         )
         preview_row.addStretch()
         preview_row.addWidget(self._preview_label)
@@ -748,9 +780,6 @@ class SymbolEditorDockWidget(QDockWidget):
 
         self._sidc_label = QLabel("")
         self._sidc_label.setAlignment(Qt.AlignCenter)
-        self._sidc_label.setStyleSheet(
-            "font-family: monospace; font-size: 11px; color: #666;"
-        )
         sym_layout.addRow(self._sidc_label)
 
         layout.addWidget(sym_group)
@@ -769,6 +798,8 @@ class SymbolEditorDockWidget(QDockWidget):
         self._t_start_check = self._make_optional_datetime(
             self._t_start_edit, temp_layout, "Start:"
         )
+        self._t_start_check.toggled.connect(self._on_sym_changed)
+        self._t_start_edit.dateTimeChanged.connect(self._on_sym_changed)
 
         self._t_end_edit = QDateTimeEdit()
         self._t_end_edit.setCalendarPopup(True)
@@ -783,6 +814,8 @@ class SymbolEditorDockWidget(QDockWidget):
         self._t_end_check = self._make_optional_datetime(
             self._t_end_edit, temp_layout, "End:"
         )
+        self._t_end_check.toggled.connect(self._on_sym_changed)
+        self._t_end_edit.dateTimeChanged.connect(self._on_sym_changed)
 
         layout.addWidget(temp_group)
 
@@ -798,23 +831,12 @@ class SymbolEditorDockWidget(QDockWidget):
         self._place_btn.setVisible(False)
         btn_row.addWidget(self._place_btn)
 
-        self._apply_btn = QPushButton("Apply")
-        self._apply_btn.setToolTip("Save changes to this symbol")
-        self._apply_btn.clicked.connect(self._on_apply)
-        btn_row.addWidget(self._apply_btn)
-
-        self._delete_btn = QPushButton("Delete")
-        self._delete_btn.setToolTip("Remove this symbol from the map")
-        self._delete_btn.setStyleSheet("QPushButton { color: #ffffff; background: #cc3333; }")
-        self._delete_btn.clicked.connect(self._on_delete)
-        btn_row.addWidget(self._delete_btn)
-
         layout.addLayout(btn_row)
 
         # ---- Coordinate info ----
         self._coord_label = QLabel("")
         self._coord_label.setStyleSheet(
-            "font-size: 10px; color: #666; padding: 2px;"
+            "font-size: 10px; padding: 2px;"
         )
         layout.addWidget(self._coord_label)
 
@@ -856,9 +878,12 @@ class SymbolEditorDockWidget(QDockWidget):
             self._speed_edit,
             self._altitude_edit,
             self._direction_edit,
+            self._frame_combo,
             self._identity_combo,
             self._symbol_set_combo,
             self._entity_combo,
+            self._mod1_combo,
+            self._mod2_combo,
             self._echelon_combo,
             self._hqtf_combo,
             self._status_combo,
@@ -867,10 +892,11 @@ class SymbolEditorDockWidget(QDockWidget):
             self._t_end_check,
             self._t_end_edit,
             self._place_btn,
-            self._apply_btn,
-            self._delete_btn,
         ):
             w.setEnabled(enabled)
+        self._t_start_edit.setEnabled(enabled and self._t_start_check.isChecked())
+        self._t_end_edit.setEnabled(enabled and self._t_end_check.isChecked())
+        self._update_history_buttons()
 
     # ------------------------------------------------------------------
     # Populate from MilSymbol
@@ -987,6 +1013,8 @@ class SymbolEditorDockWidget(QDockWidget):
     # ------------------------------------------------------------------
 
     def _on_symbol_set_changed(self, _idx: int = 0) -> None:
+        if self._loading_symbol:
+            return
         self._refresh_entity_combo()
         self._refresh_mod_combos()
         self._on_sym_changed()
@@ -1075,7 +1103,108 @@ class SymbolEditorDockWidget(QDockWidget):
         )
 
     def _on_sym_changed(self, _idx: int = 0) -> None:
+        if self._loading_symbol:
+            return
+        current = self._capture_ui_state()
+        previous = self._last_ui_state
+        if previous is not None and previous != current:
+            before = self._history_snapshot(previous)
+            if self._symbol is not None:
+                self._on_apply(previous, current)
+            self._undo_states.append(before)
+            self._redo_states.clear()
+            self._last_ui_state = current
+            self._update_history_buttons()
         self._update_preview()
+
+    def _capture_ui_state(self):
+        text_widgets = (
+            self._designation_edit, self._higher_edit, self._comment_edit,
+            self._quantity_edit, self._staff_comments_edit, self._additional_info_edit,
+            self._eval_rating_edit, self._combat_eff_edit, self._dtg_edit,
+            self._type_edit, self._speed_edit, self._altitude_edit, self._direction_edit,
+        )
+        combos = (
+            self._frame_combo, self._identity_combo, self._symbol_set_combo,
+            self._entity_combo, self._mod1_combo, self._mod2_combo,
+            self._echelon_combo, self._hqtf_combo, self._status_combo,
+        )
+        return (
+            tuple(widget.text() for widget in text_widgets),
+            tuple(widget.currentData() for widget in combos),
+            (self._t_start_check.isChecked(), self._t_start_edit.dateTime().toString(Qt.ISODate)),
+            (self._t_end_check.isChecked(), self._t_end_edit.dateTime().toString(Qt.ISODate)),
+        )
+
+    def _history_snapshot(self, ui_state=None):
+        return deepcopy(self._symbol), deepcopy(self._orbat_unit), ui_state or self._capture_ui_state()
+
+    def _reset_history(self) -> None:
+        self._undo_states.clear()
+        self._redo_states.clear()
+        self._last_ui_state = self._capture_ui_state()
+        self._update_history_buttons()
+
+    def _update_history_buttons(self) -> None:
+        self._undo_btn.setEnabled(bool(self._undo_states))
+        self._redo_btn.setEnabled(bool(self._redo_states))
+
+    def _restore_history(self, state) -> None:
+        saved_symbol, saved_unit, ui_state = state
+        if self._symbol is not None and saved_symbol is not None:
+            for name, value in vars(saved_symbol).items():
+                if name not in ("id", "longitude", "latitude", "orbat_unit_id"):
+                    setattr(self._symbol, name, deepcopy(value))
+        if self._orbat_unit is not None and saved_unit is not None:
+            for name in ("sidc", "name", "short_name", "temporal"):
+                setattr(self._orbat_unit, name, deepcopy(getattr(saved_unit, name)))
+        self._loading_symbol = True
+        try:
+            texts, combos, start, end = ui_state
+            widgets = (
+                self._designation_edit, self._higher_edit, self._comment_edit,
+                self._quantity_edit, self._staff_comments_edit, self._additional_info_edit,
+                self._eval_rating_edit, self._combat_eff_edit, self._dtg_edit,
+                self._type_edit, self._speed_edit, self._altitude_edit, self._direction_edit,
+            )
+            for widget, value in zip(widgets, texts):
+                widget.setText(value)
+            self._select_combo_data(self._symbol_set_combo, combos[2])
+            self._refresh_entity_combo()
+            self._refresh_mod_combos(restore_m1=combos[4], restore_m2=combos[5])
+            combo_widgets = (
+                self._frame_combo, self._identity_combo, self._symbol_set_combo,
+                self._entity_combo, self._mod1_combo, self._mod2_combo,
+                self._echelon_combo, self._hqtf_combo, self._status_combo,
+            )
+            for widget, value in zip(combo_widgets, combos):
+                self._select_combo_data(widget, value)
+            self._t_start_check.setChecked(start[0])
+            self._t_start_edit.setDateTime(QDateTime.fromString(start[1], Qt.ISODate))
+            self._t_end_check.setChecked(end[0])
+            self._t_end_edit.setDateTime(QDateTime.fromString(end[1], Qt.ISODate))
+        finally:
+            self._loading_symbol = False
+        self._last_ui_state = self._capture_ui_state()
+        self._update_preview()
+        if self._symbol is not None and self._layer_manager is not None:
+            self._layer_manager.update_symbol(self._symbol)
+        if self._symbol is not None:
+            self.symbol_updated.emit(self._symbol.id)
+        if self._orbat_unit is not None:
+            self.orbat_unit_updated.emit(self._orbat_unit)
+
+    def _undo(self) -> None:
+        if self._undo_states:
+            self._redo_states.append(self._history_snapshot())
+            self._restore_history(self._undo_states.pop())
+            self._update_history_buttons()
+
+    def _redo(self) -> None:
+        if self._redo_states:
+            self._undo_states.append(self._history_snapshot())
+            self._restore_history(self._redo_states.pop())
+            self._update_history_buttons()
 
     def _update_preview(self) -> None:
         sidc = self._build_sidc()
@@ -1114,59 +1243,63 @@ class SymbolEditorDockWidget(QDockWidget):
     # Apply changes
     # ------------------------------------------------------------------
 
-    def _on_apply(self) -> None:
+    def _on_apply(self, previous, current) -> None:
         sym = self._symbol
         if sym is None:
             return
 
-        sym.sidc = self._build_sidc()
-        sym.designation = self._designation_edit.text().strip()
-        sym.higher_formation = self._higher_edit.text().strip()
-        sym.comment = self._comment_edit.text().strip()
-        sym.quantity = self._quantity_edit.text().strip()
-        sym.staff_comments = self._staff_comments_edit.text().strip()
-        sym.additional_information = self._additional_info_edit.text().strip()
-        sym.evaluation_rating = self._eval_rating_edit.text().strip()
-        sym.combat_effectiveness = self._combat_eff_edit.text().strip()
-        sym.dtg = self._dtg_edit.text().strip()
-        sym.type_str = self._type_edit.text().strip()
-        sym.speed = self._speed_edit.text().strip()
-        sym.altitude_depth = self._altitude_edit.text().strip()
-
-        try:
-            val_dir = self._direction_edit.text().strip()
-            sym.direction = float(val_dir) if val_dir else None
-        except ValueError:
-            sym.direction = None
+        if previous[1] != current[1]:
+            built_sidc = self._build_sidc()
+            if len(sym.sidc) == 20:
+                sidc = list(sym.sidc)
+                positions = ((2, 3), (3, 4), (4, 6), (10, 16), (16, 18),
+                             (18, 20), (8, 10), (7, 8), (6, 7))
+                for index, (start, end) in enumerate(positions):
+                    if previous[1][index] != current[1][index] or (
+                        index in (3, 4, 5) and previous[1][2] != current[1][2]
+                    ):
+                        sidc[start:end] = built_sidc[start:end]
+                sym.sidc = "".join(sidc)
+            else:
+                sym.sidc = built_sidc
+        fields = (
+            "designation", "higher_formation", "comment", "quantity", "staff_comments",
+            "additional_information", "evaluation_rating", "combat_effectiveness",
+            "dtg", "type_str", "speed", "altitude_depth", "direction",
+        )
+        for name, old, value in zip(fields, previous[0], current[0]):
+            if old == value:
+                continue
+            value = value.strip()
+            if name == "direction":
+                try:
+                    value = float(value) if value else None
+                except ValueError:
+                    value = None
+            setattr(sym, name, value)
 
         # Temporal
-        if self._t_start_check.isChecked():
-            sym.temporal.start = (
-                self._t_start_edit.dateTime().toString(Qt.ISODate)
-            )
-        else:
-            sym.temporal.start = ""
-        if self._t_end_check.isChecked():
-            sym.temporal.end = (
-                self._t_end_edit.dateTime().toString(Qt.ISODate)
-            )
-        else:
-            sym.temporal.end = None
+        if previous[2] != current[2]:
+            sym.temporal.start = current[2][1] if current[2][0] else ""
+        if previous[3] != current[3]:
+            sym.temporal.end = current[3][1] if current[3][0] else None
 
         # If this is an ORBAT unit edit, write back to the unit and signal
         if self._orbat_unit is not None:
             unit = self._orbat_unit
-            unit.sidc = sym.sidc
-            unit.name = sym.designation or unit.name
-            unit.short_name = sym.higher_formation or unit.short_name
-            unit.temporal = sym.temporal
+            if previous[1] != current[1]:
+                unit.sidc = sym.sidc
+            if previous[0][0] != current[0][0]:
+                unit.name = sym.designation
+            if previous[0][1] != current[0][1]:
+                unit.short_name = sym.higher_formation
+            if previous[2:] != current[2:]:
+                unit.temporal = sym.temporal
             # If the unit also has a live map symbol, update the layer too
             if self._layer_manager is not None:
                 self._layer_manager.update_symbol(sym)
                 self.symbol_updated.emit(sym.id)
-            self._update_preview()
             self.orbat_unit_updated.emit(unit)
-            self.setWindowTitle("Symbol Editor")
             LOG.info("ORBAT unit %s updated via editor (SIDC=%s)", unit.name, unit.sidc)
             return
 
@@ -1174,7 +1307,6 @@ class SymbolEditorDockWidget(QDockWidget):
         if self._layer_manager is not None:
             self._layer_manager.update_symbol(sym)
 
-        self._update_preview()
         self.symbol_updated.emit(sym.id)
         LOG.info("Symbol %s updated (SIDC=%s)", sym.id[:8], sym.sidc)
 
@@ -1263,7 +1395,7 @@ class SymbolEditorDockWidget(QDockWidget):
         self._symbol = sym
         self._set_editing_enabled(True)
         self._place_btn.setVisible(False)
-        self._delete_btn.setVisible(True)
+        self._reset_history()
         self._coord_label.setText(
             f"Location: {sym.longitude:.6f}, {sym.latitude:.6f}"
         )

@@ -12,18 +12,22 @@ Compatible with QGIS 3.16+.  Uses the standard QgisInterface API
 (toolbar + Plugins menu).
 """
 
+from __future__ import annotations
+
 import os
 import configparser
 import subprocess  # noqa: B404
 import sys
+import tempfile
 
 from qgis.PyQt.QtCore import Qt, QCoreApplication
 from qgis.PyQt.QtGui import QIcon
-from qgis.PyQt.QtWidgets import QAction, QMenu, QMessageBox, QToolBar
+from qgis.PyQt.QtWidgets import QFileDialog, QMenu, QMessageBox, QToolBar
 
 from .core.models import MilSymbProject
 from .core.utils import plugin_path, milsymb_data_dir
 from .logger import get_logger
+from .qt_compat import QAction, qt_exec
 
 LOG = get_logger()
 
@@ -230,14 +234,19 @@ class QgisApp6Plugin:
 
     def unload(self) -> None:
         """Remove all UI elements and stop background services."""
+        self._confirm_modified_qgis_layers()
+        self._confirm_unsaved_data()
+
         # Disconnect project I/O signals
         if self._project_io is not None:
             self._project_io.disconnect_signals()
+            self._project_io.deleteLater()
             self._project_io = None
 
         # Disconnect temporal manager
         if self._temporal_manager is not None:
             self._temporal_manager.disconnect_temporal_controller()
+            self._temporal_manager.deleteLater()
             self._temporal_manager = None
 
         # Stop the symbol server
@@ -251,38 +260,131 @@ class QgisApp6Plugin:
                 )
             except Exception:
                 pass
+            self._canvas_filter.deleteLater()
             self._canvas_filter = None
+
+        canvas = self.iface.mapCanvas()
+        from .gui.map_tool import SymbolPlacementTool
+        from .gui.symbol_move_tool import SymbolMoveTool
+        tool = canvas.mapTool()
+        if isinstance(tool, (SymbolPlacementTool, SymbolMoveTool)):
+            canvas.unsetMapTool(tool)
+            tool.deleteLater()
 
         # Close docks gracefully
         for dock in (self._catalog_dock, self._orbat_dock,
-                     self._settings_dock, self._layer_manager_dock):
+                     self._settings_dock, self._layer_manager_dock,
+                     self._editor_dock):
             if dock is not None:
                 dock.close()
-
-        # Close floating editor dialog
-        if self._editor_dock is not None:
-            self._editor_dock.close()
-            self._editor_dock = None
+                self.iface.mainWindow().removeDockWidget(dock)
+                dock.deleteLater()
 
         self._catalog_dock = None
         self._orbat_dock = None
         self._settings_dock = None
         self._layer_manager_dock = None
+        self._editor_dock = None
+        if self._layer_manager is not None:
+            self._layer_manager.remove_qgis_layers()
+            self._layer_manager.disconnect_signals()
+            self._layer_manager.deleteLater()
         self._layer_manager = None
 
         # Remove toolbar
         if self._toolbar is not None:
             self._toolbar.clear()
             self.iface.mainWindow().removeToolBar(self._toolbar)
+            self._toolbar.deleteLater()
             self._toolbar = None
 
         # Remove Plugins menu entries
         _MENU = self.tr("APP-6(&D)")
         for act in self._actions:
             self.iface.removePluginMenu(_MENU, act)
+            act.deleteLater()
 
         self._actions.clear()
         LOG.info("%s plugin unloaded", _PLUGIN_NAME)
+
+    def _confirm_modified_qgis_layers(self) -> None:
+        if self._layer_manager is None:
+            return
+        from qgis.core import QgsProject, QgsVectorFileWriter
+
+        layers = self._layer_manager.modified_qgis_layers()
+        if layers:
+            self._layer_manager.apply_temporal_filter(None, None)
+        for layer in layers:
+            while True:
+                choice = QMessageBox.question(
+                    self.iface.mainWindow(),
+                    self.tr("Unsaved layer edits"),
+                    self.tr("Save QGIS edits to layer '{0}' before disabling the plugin?").format(layer.name()),
+                    QMessageBox.Save | QMessageBox.Discard,
+                    QMessageBox.Save,
+                )
+                if choice == QMessageBox.Discard:
+                    break
+                if choice != QMessageBox.Save:
+                    continue
+                path, _ = QFileDialog.getSaveFileName(
+                    self.iface.mainWindow(),
+                    self.tr("Save edited layer"),
+                    milsymb_data_dir(),
+                    self.tr("GeoPackage (*.gpkg)"),
+                )
+                if not path:
+                    continue
+                if not path.lower().endswith(".gpkg"):
+                    path += ".gpkg"
+                try:
+                    with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(path))) as directory:
+                        temporary_path = os.path.join(directory, "layer.gpkg")
+                        options = QgsVectorFileWriter.SaveVectorOptions()
+                        options.driverName = "GPKG"
+                        result = QgsVectorFileWriter.writeAsVectorFormatV3(
+                            layer, temporary_path, QgsProject.instance().transformContext(), options,
+                        )
+                        if result[0] != QgsVectorFileWriter.NoError:
+                            raise OSError(result[1])
+                        os.replace(temporary_path, path)
+                    break
+                except Exception as exc:
+                    LOG.error("Failed to save edited layer %s: %s", layer.name(), exc)
+                    QMessageBox.warning(
+                        self.iface.mainWindow(),
+                        self.tr("Save failed"),
+                        self.tr("The layer could not be saved. Choose another file or discard it."),
+                    )
+
+    def _confirm_unsaved_data(self) -> None:
+        if self._project_io is None:
+            return
+        while self._project_io.has_unsaved_changes():
+            choice = QMessageBox.question(
+                self.iface.mainWindow(),
+                self.tr("Unsaved APP-6D data"),
+                self.tr("Save the APP-6D layers and ORBAT data before disabling the plugin?"),
+                QMessageBox.Save | QMessageBox.Discard,
+                QMessageBox.Save,
+            )
+            if choice == QMessageBox.Discard:
+                return
+            if choice != QMessageBox.Save:
+                continue
+            path, _ = QFileDialog.getSaveFileName(
+                self.iface.mainWindow(),
+                self.tr("Save APP-6D data"),
+                os.path.join(milsymb_data_dir(), "milsymb_all_layers.app6d.json"),
+                self.tr("APP-6D JSON (*.app6d.json);;All files (*)"),
+            )
+            if path and not self._project_io.save_to_file(path):
+                QMessageBox.warning(
+                    self.iface.mainWindow(),
+                    self.tr("Save failed"),
+                    self.tr("The APP-6D data could not be saved. Choose another file or discard it."),
+                )
 
     # ------------------------------------------------------------------
     # Layer manager
@@ -331,30 +433,28 @@ class QgisApp6Plugin:
 
     def _show_symbol_context_menu(self, sym, global_pos) -> None:
         """Show a context menu for a symbol on the map canvas."""
-        from qgis.PyQt.QtWidgets import QMenu, QAction as _QAction
-
         menu = QMenu(self.iface.mainWindow())
 
-        act_label = _QAction(f"Symbol: {sym.designation or sym.sidc[:10]}", menu)
+        act_label = QAction(f"Symbol: {sym.designation or sym.sidc[:10]}", menu)
         act_label.setEnabled(False)
         menu.addAction(act_label)
         menu.addSeparator()
 
-        act_edit = _QAction("Open in Editor…", menu)
+        act_edit = QAction("Open in Editor…", menu)
         act_edit.triggered.connect(lambda: self._open_editor_for(sym))
         menu.addAction(act_edit)
 
-        act_move = _QAction("Move Symbol", menu)
+        act_move = QAction("Move Symbol", menu)
         act_move.triggered.connect(lambda: self._on_move_symbol(sym))
         menu.addAction(act_move)
 
         menu.addSeparator()
 
-        act_delete = _QAction("Delete Symbol", menu)
+        act_delete = QAction("Delete Symbol", menu)
         act_delete.triggered.connect(lambda: self._delete_symbol_from_canvas(sym))
         menu.addAction(act_delete)
 
-        menu.exec_(global_pos)
+        qt_exec(menu, global_pos)
 
     def _delete_symbol_from_canvas(self, sym) -> None:
         """Delete *sym* directly from canvas context menu (with confirmation)."""
@@ -927,7 +1027,7 @@ class QgisApp6Plugin:
         buttons.rejected.connect(dlg.accept)
         root.addWidget(buttons)
 
-        dlg.exec_()
+        qt_exec(dlg)
 
     # ------------------------------------------------------------------
     # Log file

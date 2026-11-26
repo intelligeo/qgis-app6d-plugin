@@ -7,7 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased]
+## [0.2.0] – 2026-11-26
+
+### Changed
+- Use native QGIS theme colors in plugin panels and dialogs.
+- Prepare Qt compatibility for actions, dialogs and the symbol rendering engine.
+- Handle symbol layers removed from a QGIS project without accessing deleted layer objects.
+- Remove APP-6D panels, tools and temporary layers when disabling the plugin, with save or discard prompts for unsaved data.
+- Apply symbol editor changes automatically and provide Undo/Redo controls.
+- Add a theme-aware APP-6(D) panel identity and compact icon-based controls.
+- Update catalog icons when the selected identity changes.
 
 ## [0.1.7] – 2026-05-18
 
@@ -108,7 +117,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Layer Manager dock: named symbol layers, per-layer JSON export
 - Temporal filtering integrated with the QGIS Temporal Controller
 
-[Unreleased]: https://github.com/intelligeo/qgis-app6d-plugin/compare/v0.1.7...HEAD
+[Unreleased]: https://github.com/intelligeo/qgis-app6d-plugin/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/intelligeo/qgis-app6d-plugin/compare/v0.1.7...v0.2.0
 [0.1.7]: https://github.com/intelligeo/qgis-app6d-plugin/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/intelligeo/qgis-app6d-plugin/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/intelligeo/qgis-app6d-plugin/compare/v0.1.4...v0.1.5

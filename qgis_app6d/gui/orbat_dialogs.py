@@ -12,10 +12,8 @@ Dialogs for ORBAT unit creation and editing.
 
 from __future__ import annotations
 
-from qgis.PyQt.QtCore import Qt, QByteArray
-from qgis.PyQt.QtGui import QImage, QPainter, QPixmap
-from qgis.PyQt.QtCore import QRegExp
-from qgis.PyQt.QtGui import QRegExpValidator
+from qgis.PyQt.QtCore import Qt, QByteArray, QRegularExpression
+from qgis.PyQt.QtGui import QImage, QPainter, QPixmap, QRegularExpressionValidator
 from qgis.PyQt.QtWidgets import (
     QComboBox,
     QDateTimeEdit,
@@ -32,7 +30,6 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
-from . import DARK_THEME_SS
 from ..core.models import Orbat, OrbatUnit
 from ..core.sidc import Echelon, HqTfDummy, StandardIdentity, Status, SymbolSet
 from ..symbology.catalog_data import (
@@ -42,6 +39,7 @@ from ..symbology.catalog_data import (
 )
 from ..symbology.renderer import cached_svg
 from ..logger import get_logger
+from . import _panel_header
 
 LOG = get_logger("qgis_milsymb.gui.orbat_dialogs")
 
@@ -110,7 +108,7 @@ class UnitEditDialog(QDialog):
 
     def _build_ui(self) -> None:
         layout = QVBoxLayout(self)
-        self.setStyleSheet(DARK_THEME_SS)
+        layout.addWidget(_panel_header("Unit Editor"))
 
         # ---- Identity section ----
         id_group = QGroupBox("Unit Identity")
@@ -178,7 +176,9 @@ class UnitEditDialog(QDialog):
         sym_layout.addRow("Status:", self._status_combo)
 
         # Modifier 1 / Modifier 2  (2-char hex, preserved from original SIDC)
-        hex2_validator = QRegExpValidator(QRegExp("[0-9A-Fa-f]{0,2}"))
+        hex2_validator = QRegularExpressionValidator(
+            QRegularExpression("[0-9A-Fa-f]{0,2}")
+        )
         self._mod1_edit = QLineEdit("00")
         self._mod1_edit.setMaxLength(2)
         self._mod1_edit.setValidator(hex2_validator)
@@ -199,7 +199,7 @@ class UnitEditDialog(QDialog):
         self._preview_label.setFixedSize(_PREVIEW_SIZE, _PREVIEW_SIZE)
         self._preview_label.setAlignment(Qt.AlignCenter)
         self._preview_label.setStyleSheet(
-            "QLabel { background: white; border: 1px solid #ccc; }"
+            "QLabel { background: white; color: black; border: 1px solid #ccc; }"
         )
         preview_row.addStretch()
         preview_row.addWidget(self._preview_label)
@@ -208,7 +208,6 @@ class UnitEditDialog(QDialog):
 
         self._sidc_label = QLabel("")
         self._sidc_label.setAlignment(Qt.AlignCenter)
-        self._sidc_label.setStyleSheet("font-family: monospace; font-size: 11px; color: #666;")
         sym_layout.addRow(self._sidc_label)
 
         layout.addWidget(sym_group)

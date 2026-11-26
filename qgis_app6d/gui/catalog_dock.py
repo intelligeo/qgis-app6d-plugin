@@ -23,7 +23,6 @@ from qgis.PyQt.QtCore import Qt, QByteArray, QMimeData, QPoint, pyqtSignal
 from qgis.PyQt.QtGui import QDrag, QIcon, QImage, QPainter, QPixmap
 from qgis.PyQt.QtWidgets import (
     QApplication,
-    QAction,
     QComboBox,
     QDockWidget,
     QHBoxLayout,
@@ -34,6 +33,7 @@ from qgis.PyQt.QtWidgets import (
     QScrollArea,
     QTreeWidget,
     QTreeWidgetItem,
+    QTreeWidgetItemIterator,
     QVBoxLayout,
     QWidget,
 )
@@ -43,7 +43,6 @@ from ..core.sidc import (
     StandardIdentity,
 )
 from ..core.models import MilSymbol, MilSymbProject
-from . import DARK_THEME_SS
 from ..symbology.catalog_data import (
     ALL_ENTRIES,
     SYMBOL_SET_NAMES,
@@ -52,6 +51,8 @@ from ..symbology.catalog_data import (
 )
 from ..symbology.renderer import cached_svg
 from ..logger import get_logger
+from ..qt_compat import QAction, qt_exec
+from . import _panel_header
 from .canvas_drop_filter import MILSYMB_MIME_TYPE
 
 LOG = get_logger("qgis_milsymb.gui.catalog_dock")
@@ -154,10 +155,11 @@ class CatalogDockWidget(QDockWidget):
 
     def _build_ui(self) -> None:
         container = QWidget()
-        container.setStyleSheet(DARK_THEME_SS)
         layout = QVBoxLayout(container)
-        layout.setContentsMargins(4, 4, 4, 4)
-        layout.setSpacing(4)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(6)
+
+        layout.addWidget(_panel_header("Symbol Catalog"))
 
         # ---- Search bar ----
         self._search_edit = QLineEdit()
@@ -172,7 +174,7 @@ class CatalogDockWidget(QDockWidget):
         self._identity_combo = QComboBox()
         for label, _si in _IDENTITY_ITEMS:
             self._identity_combo.addItem(label, _si)
-        self._identity_combo.currentIndexChanged.connect(self._on_config_changed)
+        self._identity_combo.currentIndexChanged.connect(self._on_identity_changed)
         id_layout.addWidget(self._identity_combo, 1)
         layout.addLayout(id_layout)
 
@@ -208,7 +210,7 @@ class CatalogDockWidget(QDockWidget):
         self._preview_label.setFixedSize(_PREVIEW_SIZE, _PREVIEW_SIZE)
         self._preview_label.setAlignment(Qt.AlignCenter)
         self._preview_label.setStyleSheet(
-            "QLabel { background: white; border: 1px solid #ccc; }"
+            "QLabel { background: white; color: black; border: 1px solid #ccc; }"
         )
         preview_layout = QHBoxLayout()
         preview_layout.addStretch()
@@ -219,9 +221,6 @@ class CatalogDockWidget(QDockWidget):
         # ---- SIDC label ----
         self._sidc_label = QLabel("")
         self._sidc_label.setAlignment(Qt.AlignCenter)
-        self._sidc_label.setStyleSheet(
-            "font-family: monospace; font-size: 11px; color: #666;"
-        )
         layout.addWidget(self._sidc_label)
 
         # ---- Designation ----
@@ -347,6 +346,23 @@ class CatalogDockWidget(QDockWidget):
         if self._selected_entry is not None:
             self._update_preview()
 
+    def _on_identity_changed(self, index: int) -> None:
+        """Update catalog icons and the selected preview for the new identity."""
+        self._on_config_changed(index)
+        updates_enabled = self._tree.updatesEnabled()
+        self._tree.setUpdatesEnabled(False)
+        try:
+            iterator = QTreeWidgetItemIterator(self._tree)
+            while iterator.value() is not None:
+                item = iterator.value()
+                entry = item.data(0, Qt.UserRole)
+                if entry is not None:
+                    pixmap = self._render_entry_icon(entry, 24)
+                    item.setIcon(0, QIcon(pixmap) if pixmap else QIcon())
+                iterator += 1
+        finally:
+            self._tree.setUpdatesEnabled(updates_enabled)
+
     # ------------------------------------------------------------------
     # Drag-and-drop: event filter on tree viewport
     # ------------------------------------------------------------------
@@ -412,7 +428,7 @@ class CatalogDockWidget(QDockWidget):
             drag.setPixmap(pixmap)
             drag.setHotSpot(pixmap.rect().center())
 
-        drag.exec_(Qt.CopyAction)
+        qt_exec(drag, Qt.CopyAction)
         LOG.debug("Drag started for SIDC=%s", sidc[:10])
 
     def _on_tree_context_menu(self, pos) -> None:
@@ -434,7 +450,7 @@ class CatalogDockWidget(QDockWidget):
         act_place.triggered.connect(lambda: self._place_entry(entry))
         menu.addAction(act_place)
 
-        menu.exec_(self._tree.viewport().mapToGlobal(pos))
+        qt_exec(menu, self._tree.viewport().mapToGlobal(pos))
 
     def _on_edit_clicked(self) -> None:
         """Open the Symbol Editor for the currently selected catalog entry."""

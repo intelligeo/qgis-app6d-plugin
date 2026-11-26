@@ -37,7 +37,6 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
-from . import DARK_THEME_SS
 from ..core.models import (
     MilSymbol,
     MilSymbProject,
@@ -46,6 +45,8 @@ from ..core.models import (
 )
 from ..symbology.renderer import cached_svg
 from ..logger import get_logger
+from ..qt_compat import qt_exec
+from . import _panel_header
 
 LOG = get_logger("qgis_milsymb.gui.orbat_dock")
 
@@ -155,11 +156,13 @@ class OrbatDockWidget(QDockWidget):
     # ------------------------------------------------------------------
 
     def _build_ui(self) -> None:
+        from qgis.core import QgsApplication
+
         container = QWidget()
-        container.setStyleSheet(DARK_THEME_SS)
         layout = QVBoxLayout(container)
-        layout.setContentsMargins(2, 2, 2, 2)
-        layout.setSpacing(2)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(6)
+        layout.addWidget(_panel_header("ORBAT Manager"))
 
         # ---- Toolbar ----
         self._toolbar = QToolBar()
@@ -204,6 +207,21 @@ class OrbatDockWidget(QDockWidget):
         self._act_export.setToolTip("Export current ORBAT to JSON file")
         self._act_export.triggered.connect(self._on_export)
 
+        icons = (
+            (self._act_new_orbat, "/mActionFileNew.svg"),
+            (self._act_del_orbat, "/mActionDeleteSelected.svg"),
+            (self._act_add_unit, "/mActionAdd.svg"),
+            (self._act_edit_unit, "/mActionToggleEditing.svg"),
+            (self._act_del_unit, "/mActionDeleteSelected.svg"),
+            (self._act_place, "/mActionCapturePoint.svg"),
+            (self._act_import, "/mActionFileOpen.svg"),
+            (self._act_export, "/mActionFileSave.svg"),
+        )
+        for action, icon_path in icons:
+            action.setIcon(QgsApplication.getThemeIcon(icon_path))
+        if all(not action.icon().isNull() for action, _ in icons):
+            self._toolbar.setToolButtonStyle(Qt.ToolButtonIconOnly)
+
         layout.addWidget(self._toolbar)
 
         # ---- ORBAT selector ----
@@ -234,10 +252,7 @@ class OrbatDockWidget(QDockWidget):
         # ---- Detail panel ----
         self._detail_label = QLabel("")
         self._detail_label.setWordWrap(True)
-        self._detail_label.setStyleSheet(
-            "QLabel { background: #ffffff; border: 1px solid #ccc;"
-            " padding: 4px; font-size: 11px; }"
-        )
+        self._detail_label.setMargin(4)
         self._detail_label.setMinimumHeight(60)
         layout.addWidget(self._detail_label)
 
@@ -429,7 +444,7 @@ class OrbatDockWidget(QDockWidget):
             act_move_down = menu.addAction("Move Down")
             act_move_down.triggered.connect(self._on_move_down)
 
-        menu.exec_(self._tree.viewport().mapToGlobal(pos))
+        qt_exec(menu, self._tree.viewport().mapToGlobal(pos))
 
     def _on_item_double_clicked(self, item, _col) -> None:
         self._on_edit_unit()
@@ -486,7 +501,7 @@ class OrbatDockWidget(QDockWidget):
             parent_unit=parent_unit,
             parent=self,
         )
-        if dlg.exec_() != dlg.Accepted:
+        if qt_exec(dlg) != dlg.Accepted:
             return
 
         new_unit = dlg.get_unit()
