@@ -348,7 +348,7 @@ class _SymbolHandler(BaseHTTPRequestHandler):
         payload = {
             "status": "ok",
             "service": "qgis-app6-server",
-            "version": "0.2.0",
+            "version": "0.2.1",
             "supported_formats": ["SVG", "PNG"],
             "supported_sidc": [
                 "APP-6D (20 alphanumeric chars)",

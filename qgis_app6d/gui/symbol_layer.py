@@ -444,8 +444,9 @@ class SymbolLayerManager(QObject):
         if vl is not None:
             try:
                 QgsProject.instance().removeMapLayer(vl.id())
-            except Exception:
-                pass
+            except Exception as exc:
+                LOG.error("Failed to remove symbol layer %s: %s", layer_id, exc)
+                return False
         self._forget_layer(layer_id)
         removed = self._project.remove_layer(layer_id)
         if removed:
@@ -611,14 +612,18 @@ class SymbolLayerManager(QObject):
                 vis = sym.id in self._fid_map
                 hid = sym.id in self._hidden_map
                 if not in_range and vis:
-                    vl2, fid = self._fid_map.pop(sym.id)
+                    vl2, fid = self._fid_map[sym.id]
                     snap = next(vl2.getFeatures(QgsFeatureRequest(fid)), None)
                     try:
-                        vl2.dataProvider().deleteFeatures([fid])
-                        vl2.triggerRepaint()
-                    except Exception:
-                        pass
+                        if snap is None or not vl2.dataProvider().deleteFeatures([fid]):
+                            LOG.warning("Failed to hide feature for symbol %s", sym.id)
+                            continue
+                    except Exception as exc:
+                        LOG.warning("Failed to hide feature for symbol %s: %s", sym.id, exc)
+                        continue
+                    self._fid_map.pop(sym.id, None)
                     self._hidden_map[sym.id] = (vl2, fid, snap)
+                    vl2.triggerRepaint()
                 elif in_range and hid:
                     vl2, _old_fid, snap = self._hidden_map.pop(sym.id)
                     if snap is not None:
@@ -675,8 +680,8 @@ class SymbolLayerManager(QObject):
                     _FLD_SVG_PATH: svg_path,
                     _FLD_DESIGNATION: sym.designation or "",
                 }})
-            except Exception:
-                pass
+            except Exception as exc:
+                LOG.warning("Failed to refresh symbol %s: %s", sym_id, exc)
         for vl in self._vl_map.values():
             if vl and vl.isValid():
                 rend = vl.renderer()
@@ -700,8 +705,8 @@ class SymbolLayerManager(QObject):
             try:
                 if vl and vl.isValid():
                     QgsProject.instance().removeMapLayer(vl.id())
-            except Exception:
-                pass
+            except Exception as exc:
+                LOG.warning("Failed to remove a symbol layer during rebuild: %s", exc)
         self._vl_map.clear()
         self.ensure_layers()
         self._active_layer_id = project.default_layer().id

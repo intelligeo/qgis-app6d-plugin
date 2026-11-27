@@ -16,17 +16,16 @@ from __future__ import annotations
 
 import os
 import configparser
-import subprocess  # noqa: B404
-import sys
 import tempfile
+from pathlib import Path
 
-from qgis.PyQt.QtCore import Qt, QCoreApplication
-from qgis.PyQt.QtGui import QIcon
+from qgis.PyQt.QtCore import Qt, QCoreApplication, QUrl
+from qgis.PyQt.QtGui import QDesktopServices, QIcon
 from qgis.PyQt.QtWidgets import QFileDialog, QMenu, QMessageBox, QToolBar
 
 from .core.models import MilSymbProject
 from .core.utils import plugin_path, milsymb_data_dir
-from .logger import get_logger
+from .logger import _LOG_FILE, get_logger
 from .qt_compat import QAction, qt_exec
 
 LOG = get_logger()
@@ -258,8 +257,8 @@ class QgisApp6Plugin:
                 self.iface.mapCanvas().viewport().removeEventFilter(
                     self._canvas_filter
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                LOG.warning("Failed to remove canvas interaction filter: %s", exc)
             self._canvas_filter.deleteLater()
             self._canvas_filter = None
 
@@ -751,8 +750,8 @@ class QgisApp6Plugin:
                         level=1,  # Qgis.Warning
                         duration=10,
                     )
-                except Exception:
-                    pass
+                except Exception as exc:
+                    LOG.warning("Failed to display rendering warning: %s", exc)
         except Exception as exc:
             LOG.error("Error initialising milsymbol engine: %s", exc)
 
@@ -1035,11 +1034,8 @@ class QgisApp6Plugin:
 
     def open_log_file(self) -> None:
         """Open the plugin log file with the default system viewer."""
-        log_path = os.environ.get(
-            "QGIS_MILSYMB_LOG",
-            os.path.join(milsymb_data_dir(), "qgis_milsymb.log"),
-        )
-        if not os.path.exists(log_path):
+        log_path = Path(_LOG_FILE).resolve()
+        if not log_path.is_file():
             QMessageBox.information(
                 self.iface.mainWindow(),
                 "Log file not found",
@@ -1047,13 +1043,10 @@ class QgisApp6Plugin:
             )
             return
         try:
-            if sys.platform.startswith("win"):
-                os.startfile(log_path)
-            elif sys.platform.startswith("darwin"):
-                subprocess.Popen(["open", log_path])
-            else:
-                subprocess.Popen(["xdg-open", log_path])
+            if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(log_path))):
+                raise RuntimeError("No application could open the log file")
         except Exception as exc:
+            LOG.warning("Failed to open log file %s: %s", log_path, exc)
             QMessageBox.warning(
                 self.iface.mainWindow(),
                 "Cannot open log",

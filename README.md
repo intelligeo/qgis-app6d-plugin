@@ -2,12 +2,12 @@
 
 [![QGIS](https://img.shields.io/badge/QGIS-3.16%2B-green.svg)](https://qgis.org)
 [![License: GPL v2](https://img.shields.io/badge/License-GPL%20v2-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.2.0-orange.svg)](qgis_app6d/metadata.txt)
+[![Version](https://img.shields.io/badge/version-0.2.1-orange.svg)](qgis_app6d/metadata.txt)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-yellow.svg?logo=buy-me-a-coffee)](https://www.buymeacoffee.com/intelligeo)
 
 A QGIS 3 plugin providing a full military symbol library following the **NATO APP-6(D)** standard, an ORBAT manager, and temporal layer filtering via the QGIS Temporal Controller.
 
-> **Compatibility:** QGIS 3.16 through 3.x; version 0.2.0 has been tested with QGIS 3.44.11. QGIS 4 and Qt6 support is in progress.
+> **Compatibility:** QGIS 3.16 through 3.x; version 0.2.1 has been tested with QGIS 3.44.11. QGIS 4 and Qt6 support is in progress.
 
 ---
 
@@ -37,7 +37,7 @@ cd qgis-app6d-plugin
 python package_plugin.py
 ```
 
-Then install the generated `qgis_app6d-0.2.0.zip` via the Plugin Manager.
+Then install the generated `qgis_app6d-0.2.1.zip` via the Plugin Manager.
 
 Alternatively, symlink / copy the `qgis_app6d/` folder directly into your QGIS plugin directory:
 
@@ -87,8 +87,8 @@ Set temporal attributes (start/end DTG) in the Symbol Editor, then enable the **
 ### Building the ZIP
 
 ```bash
-python package_plugin.py                   # → qgis_app6d-0.2.0.zip
-python package_plugin.py --bump 0.2.0      # bump version + build
+python package_plugin.py                   # → qgis_app6d-0.2.1.zip
+python package_plugin.py --bump 0.2.1      # bump version + build
 python package_plugin.py --dry-run         # list files without creating ZIP
 ```
 
